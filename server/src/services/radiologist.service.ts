@@ -1789,6 +1789,17 @@ export function formatDraftResponse(draft: any) {
   delete contentObj._measurements;
   delete contentObj._keyImages;
 
+  // Ensure drafts created before template selection (e.g. from PACS measurement sync) still expose editable sections
+  if (Object.keys(contentObj).length === 0) {
+    const fallbackSections: string[] =
+      Array.isArray(draft.template?.sections) && draft.template.sections.length > 0
+        ? draft.template.sections
+        : ['Clinical Indication', 'Comparison', 'Findings', 'Impression'];
+    for (const section of fallbackSections) {
+      contentObj[section] = '';
+    }
+  }
+
   return {
     id: draft.id,
     authorId: draft.authorId,
@@ -2792,6 +2803,10 @@ export async function saveStudyMeasurement(
         templateId: null,
         templateName: null,
         content: {
+          'Clinical Indication': order.clinicalIndication || '',
+          Comparison: '',
+          Findings: '',
+          Impression: '',
           _measurements: [],
           _keyImages: [],
         },

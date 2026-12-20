@@ -6,13 +6,13 @@ import { AppError } from '../utils/appError';
 import { ReportStatus, UserRole } from '@prisma/client';
 
 export const FACILITY_DETAILS = {
-  name: 'RadNexus Diagnostic Imaging Center',
+  name: 'RadAxis Diagnostic Imaging Center',
   department: 'Department of Radiology & Clinical Imaging',
   address: '100 Medical Center Boulevard, Suite 400',
   cityStateZip: 'Metropolis, NY 10001',
   phone: '(555) 019-8372',
-  email: 'reports@radnexus-imaging.local',
-  accreditation: 'ACR Accredited Radiology Facility • CLIA #99D1234567',
+  email: 'reports@radaxis-imaging.local',
+  accreditation: 'RadAxis RIS — Clinical Imaging & Diagnostic Reporting (Demo Environment)',
 };
 
 export interface GeneratedPdfResult {
@@ -124,8 +124,14 @@ export async function generateReportPdf(
 
   // Extract comparison and indication from draft content if available
   const draftContent = (order.reportDraft?.content as Record<string, any>) || {};
-  const clinicalIndication =
-    order.clinicalIndication || draftContent.clinicalIndication || draftContent['Clinical Indication'] || 'Routine evaluation';
+  const draftIndication = (draftContent['Clinical Indication'] || draftContent.clinicalIndication || '').toString().trim();
+  const orderIndication = (order.clinicalIndication || '').toString().trim();
+  const isBookingPlaceholder = orderIndication.toLowerCase() === 'self-service online booking via patient portal';
+  const clinicalIndication = isBookingPlaceholder
+    ? (draftIndication && draftIndication.toLowerCase() !== 'self-service online booking via patient portal'
+        ? draftIndication
+        : 'Not provided')
+    : (orderIndication || draftIndication || 'Not provided');
   const comparison = draftContent.comparison || draftContent.Comparison || 'None available';
 
   const patientName = `${order.patient.firstName} ${order.patient.lastName}`.trim();
@@ -359,6 +365,7 @@ function buildClinicalPdfBuffer(data: {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'LETTER',
+      bufferPages: true,
       margins: { top: 36, bottom: 36, left: 36, right: 36 },
       info: {
         Title: `Radiology Report - ${data.accessionNumber}`,
@@ -419,7 +426,46 @@ function buildClinicalPdfBuffer(data: {
 
     // --- 3. PATIENT & EXAMINATION METADATA BOX ---
     const boxY = 126;
-    const boxHeight = 84;
+    const colGap = 18;
+    const boxPadX = 12;
+    const boxPadY = 9;
+    const colWidth = (contentWidth - boxPadX * 2 - colGap) / 2;
+    const col1X = left + boxPadX;
+    const col2X = left + boxPadX + colWidth + colGap;
+    const rowGap = 3;
+
+    const finalizedTs = data.signedAt.includes('T')
+      ? `${data.signedAt.split('T')[0]} ${data.signedAt.split('T')[1].substring(0, 8)} UTC`
+      : data.signedAt;
+
+    const leftRows: Array<{ label: string; value: string; fontSize?: number }> = [
+      { label: 'Patient Name: ', value: data.patientName },
+      { label: 'Patient ID (MRN): ', value: data.patientId },
+      { label: 'Date of Birth: ', value: `${data.patientDob} (${data.patientGender})` },
+      { label: 'Study Date: ', value: data.studyDate },
+      { label: 'Study Instance UID: ', value: data.studyInstanceUid, fontSize: 7.5 },
+    ];
+
+    const rightRows: Array<{ label: string; value: string; fontSize?: number }> = [
+      { label: 'Accession Number: ', value: data.accessionNumber },
+      { label: 'Modality: ', value: `${data.modality} (${data.bodyPart})` },
+      { label: 'Examination: ', value: data.examinationName },
+      { label: 'Priority: ', value: data.priority },
+      { label: 'Finalized Timestamp: ', value: finalizedTs },
+    ];
+
+    const measureColumnHeight = (rows: typeof leftRows) => {
+      let total = 0;
+      for (const r of rows) {
+        doc.font('Helvetica').fontSize(r.fontSize ?? 8.5);
+        const h = doc.heightOfString(`${r.label}${r.value}`, { width: colWidth, lineGap: 1 });
+        total += Math.max(12, h) + rowGap;
+      }
+      return total - rowGap;
+    };
+
+    const boxHeight = Math.max(measureColumnHeight(leftRows), measureColumnHeight(rightRows)) + boxPadY * 2;
+
     doc
       .roundedRect(left, boxY, contentWidth, boxHeight, 4)
       .fillColor('#f8fafc')
@@ -427,56 +473,31 @@ function buildClinicalPdfBuffer(data: {
       .lineWidth(1)
       .fillAndStroke();
 
-    const colWidth = (contentWidth - 24) / 2;
-    const col1X = left + 12;
-    const col2X = left + colWidth + 12;
+    const renderColumn = (rows: typeof leftRows, startX: number) => {
+      let y = boxY + boxPadY;
+      for (const r of rows) {
+        const size = r.fontSize ?? 8.5;
+        doc.fillColor('#0f172a').fontSize(size);
+        doc
+          .font('Helvetica-Bold')
+          .text(r.label, startX, y, { width: colWidth, continued: true, lineGap: 1 })
+          .font('Helvetica')
+          .text(r.value, { width: colWidth, lineGap: 1 });
+        const h = doc.heightOfString(`${r.label}${r.value}`, { width: colWidth, lineGap: 1 });
+        y += Math.max(12, h) + rowGap;
+      }
+    };
 
-    // Left Column: Patient Demographics
-    doc.fillColor('#0f172a').fontSize(9);
-    let rowY = boxY + 8;
-    const lineHeight = 14;
+    renderColumn(leftRows, col1X);
+    renderColumn(rightRows, col2X);
 
-    doc.font('Helvetica-Bold').text('Patient Name: ', col1X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.patientName);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Patient ID (MRN): ', col1X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.patientId);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Date of Birth: ', col1X, rowY, { continued: true });
-    doc.font('Helvetica').text(`${data.patientDob}  (Gender: ${data.patientGender})`);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Study Date: ', col1X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.studyDate);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Study Instance UID: ', col1X, rowY, { continued: true });
-    doc.font('Helvetica').fontSize(7.5).text(data.studyInstanceUid);
-
-    // Right Column: Order & Examination Metadata
-    doc.fontSize(9);
-    rowY = boxY + 8;
-
-    doc.font('Helvetica-Bold').text('Accession Number: ', col2X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.accessionNumber);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Modality: ', col2X, rowY, { continued: true });
-    doc.font('Helvetica').text(`${data.modality} (${data.bodyPart})`);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Examination: ', col2X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.examinationName);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Priority: ', col2X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.priority);
-
-    rowY += lineHeight;
-    doc.font('Helvetica-Bold').text('Finalized Timestamp: ', col2X, rowY, { continued: true });
-    doc.font('Helvetica').text(data.signedAt.split('T')[0] + ' ' + data.signedAt.split('T')[1]?.substring(0, 8));
+    // Subtle vertical divider between columns
+    doc
+      .strokeColor('#e2e8f0')
+      .lineWidth(0.5)
+      .moveTo(left + boxPadX + colWidth + colGap / 2, boxY + boxPadY)
+      .lineTo(left + boxPadX + colWidth + colGap / 2, boxY + boxHeight - boxPadY)
+      .stroke();
 
     // --- 4. CLINICAL INDICATION & COMPARISON ---
     let currentY = boxY + boxHeight + 16;
@@ -638,34 +659,48 @@ function buildClinicalPdfBuffer(data: {
       .text(
         `Electronically signed and authorized by ${data.signerName} (${data.signerRole}) on ${data.signedAt}`,
         left + 8,
-        sigBoxY + 18
+        sigBoxY + 18,
+        { width: contentWidth - 16, lineBreak: false }
       )
-      .text(`Cryptographic SHA-256 Digest: ${data.signatureHash}`, left + 8, sigBoxY + 28)
+      .text(`Cryptographic SHA-256 Digest: ${data.signatureHash}`, left + 8, sigBoxY + 28, {
+        width: contentWidth - 16,
+        lineBreak: false,
+      })
       .text(
-        'Legal Attestation: This diagnostic report is permanently finalized and locked per 21 CFR Part 11 electronic records policy.',
+        'This diagnostic report is finalized and locked. Subsequent changes must be recorded through an auditable addendum.',
         left + 8,
-        sigBoxY + 38
+        sigBoxY + 38,
+        { width: contentWidth - 16, lineBreak: false }
       );
 
-    // --- 9. FOOTER ---
-    const footerY = doc.page.height - 28;
-    doc
-      .strokeColor('#e2e8f0')
-      .lineWidth(0.5)
-      .moveTo(left, footerY - 4)
-      .lineTo(left + contentWidth, footerY - 4)
-      .stroke();
+    // --- 9. FOOTER (drawn inside bottom margin without triggering a blank extra page) ---
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const prevBottomMargin = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
 
-    doc
-      .fillColor('#94a3b8')
-      .fontSize(7)
-      .font('Helvetica')
-      .text(
-        `CONFIDENTIAL MEDICAL RECORD — ${data.facility.name} • ${data.accessionNumber} • MRN ${data.patientId} • Page 1 of 1`,
-        left,
-        footerY,
-        { align: 'center', width: contentWidth }
-      );
+      const footerY = doc.page.height - 26;
+      doc
+        .strokeColor('#e2e8f0')
+        .lineWidth(0.5)
+        .moveTo(left, footerY - 5)
+        .lineTo(left + contentWidth, footerY - 5)
+        .stroke();
+
+      doc
+        .fillColor('#94a3b8')
+        .fontSize(7)
+        .font('Helvetica')
+        .text(
+          `CONFIDENTIAL MEDICAL RECORD — ${data.facility.name} • ${data.accessionNumber} • MRN ${data.patientId} • Page ${i - range.start + 1} of ${range.count}`,
+          left,
+          footerY,
+          { align: 'center', width: contentWidth, lineBreak: false }
+        );
+
+      doc.page.margins.bottom = prevBottomMargin;
+    }
 
     doc.end();
   });

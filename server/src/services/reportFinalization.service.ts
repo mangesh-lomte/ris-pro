@@ -146,7 +146,7 @@ export async function getReportReviewSummary(
         }
       : null,
     legalStatement:
-      'I hereby authorize, certify, and apply my digital signature to this diagnostic report, permanently locking the findings under 21 CFR Part 11 compliant audit controls.',
+      'I hereby authorize, certify, and apply my electronic signature to this diagnostic report, locking the findings. Subsequent changes must be recorded through an auditable addendum.',
   };
 }
 
@@ -292,7 +292,7 @@ export async function finalizeAndSignReport(
     signatureHash,
     statement:
       payload.signatureStatement ||
-      'Electronically reviewed, approved, and authorized for final clinical release under 21 CFR Part 11 electronic records policy.',
+      'Electronically reviewed, approved, and finalized. Subsequent changes must be recorded through an auditable addendum.',
     manifest: {
       patientId: order.patient.patientId,
       accessionNumber: order.accessionNumber,

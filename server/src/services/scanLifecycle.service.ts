@@ -131,6 +131,26 @@ export async function getScanLifecycleContext(identifier: string) {
   const assignedEquipment =
     currentScan?.equipment || order.appointment?.equipment || null;
 
+  const latestMwlSync = await prisma.auditLog.findFirst({
+    where: {
+      action: 'MWL_SYNC_COMPLETED',
+      entityType: 'ImagingOrder',
+      entityId: order.accessionNumber,
+    },
+    orderBy: { timestamp: 'desc' },
+    select: {
+      timestamp: true,
+      details: true,
+    },
+  });
+
+  const mwlStationAETitle =
+    latestMwlSync?.details &&
+    typeof latestMwlSync.details === 'object' &&
+    typeof (latestMwlSync.details as { stationAETitle?: unknown }).stationAETitle === 'string'
+      ? (latestMwlSync.details as { stationAETitle: string }).stationAETitle
+      : null;
+
   return {
     orderId: order.id,
     patientId: order.patient.patientId,
@@ -141,6 +161,8 @@ export async function getScanLifecycleContext(identifier: string) {
     bodyPart: order.bodyPart,
     priority: order.priority,
     contrastRequired: order.contrastRequired,
+    mwlSyncedAt: latestMwlSync ? latestMwlSync.timestamp.toISOString() : null,
+    mwlStationAETitle,
     patient: {
       id: order.patient.id,
       patientId: order.patient.patientId,
